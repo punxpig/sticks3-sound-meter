@@ -6,6 +6,8 @@
 
 namespace meter {
 
+constexpr float kSilenceDbfs = -140.0f;
+
 struct WeightedLevel {
   bool ready;
   float dbfs_a;
@@ -14,6 +16,7 @@ struct WeightedLevel {
   int display_db;
   float fast_dba;
   float wave_energy;
+  bool clipped;  // 本次完成的 Leq 窗内出现驱动限幅值。
 };
 
 class SoundLevelAnalyzer {
@@ -49,12 +52,14 @@ class SoundLevelAnalyzer {
   float noise_floor_dba_;
   float sum_squares_;
   std::size_t sample_count_;
+  bool filter_initialized_;
+  bool window_clipped_;
+  bool last_window_clipped_;
 };
 
 bool estimateNoiseFloorDba(float measured_total_dba, float reference_dba,
                            float& noise_floor_dba);
 float subtractNoiseFloorDba(float measured_total_dba, float noise_floor_dba);
-float calibrationOffsetForReferenceDba(float dbfs_a, float reference_dba,
-                                       float noise_floor_dba);
+float waveEnergyForDba(float dba);
 
 }  // namespace meter

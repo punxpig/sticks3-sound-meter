@@ -17,7 +17,7 @@ def preview(value, out):
     with tempfile.TemporaryDirectory() as tmp:
         binary = Path(tmp) / "preview"
         subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-O2", "-Isrc",
-                        "tools/preview.cpp", "src/screen.cpp", "src/wave.cpp",
+                        "tools/preview.cpp", "src/screen.cpp", "src/wave.cpp", "src/level_meter.cpp",
                         "-o", binary], check=True, cwd=ROOT)
         raw = subprocess.check_output([binary, str(value or 0), str(frames)])
     size = (WIDTH * count + GAP * (count + 1), HEIGHT + 2 * GAP)
@@ -46,6 +46,6 @@ if __name__ == "__main__":
     parser.add_argument("--db", type=int, help="compare day and night at a fixed reading")
     parser.add_argument("--output", type=Path, default=ROOT / "docs/display.png")
     args = parser.parse_args()
-    if args.db is not None and not 30 <= args.db <= 120:
-        parser.error("expected 30..120 dB")
+    if args.db is not None and not 1 <= args.db <= 120:
+        parser.error("expected 1..120 dB")
     preview(args.db, args.output)

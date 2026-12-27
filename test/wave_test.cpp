@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <limits>
 
 namespace {
@@ -82,6 +83,46 @@ void testColor() {
   assert(red(loud) > blue(loud) && blue(loud) > green(loud));
 }
 
+void testPhaseContinuity() {
+  // 固定音量下，双波每十圈同时复位。跨过两个周期后检查实际像素。
+  constexpr double pi = 3.14159265358979323846;
+  constexpr float energy = 0.15f;
+  constexpr double rate = 2.2 + 0.15 * 2.8;
+  const uint32_t period_ms = static_cast<uint32_t>(
+      std::lround(10.0 * 2.0 * pi * 1000.0 / rate));
+  screen::Wave initial, repeated;
+  Pixels expected{}, actual{};
+  initial.draw(expected.data(), screen::Tone::Safe, energy, 50);
+  repeated.draw(actual.data(), screen::Tone::Safe, energy, 50);
+
+  for (int cycle = 0; cycle < 2; ++cycle) {
+    uint32_t remaining = period_ms;
+    while (remaining > 100) {
+      repeated.draw(actual.data(), screen::Tone::Safe, energy, 50);
+      remaining -= 50;
+    }
+    repeated.draw(actual.data(), screen::Tone::Safe, energy, remaining);
+    // 周期只取整到毫秒，允许波峰边缘的轻微 RGB565 量化误差。
+    int changed = 0;
+    int error = 0;
+    int large_errors = 0;
+    for (int i = 0; i < kPixels; ++i) {
+      const uint16_t a = expected[i];
+      const uint16_t b = actual[i];
+      changed += a != b;
+      const int r = std::abs(static_cast<int>(a >> 11) - static_cast<int>(b >> 11));
+      const int g = std::abs(static_cast<int>((a >> 5) & 63) - static_cast<int>((b >> 5) & 63));
+      const int blue = std::abs(static_cast<int>(a & 31) - static_cast<int>(b & 31));
+      const int delta = std::max({r, g, blue});
+      error += delta;
+      large_errors += delta > 2;
+    }
+    assert(changed < kPixels / 15);
+    assert(error < kPixels / 20);
+    assert(large_errors < 16);
+  }
+}
+
 void testInputLimits() {
   auto sameFrame = [](float a, uint32_t ms_a, float b, uint32_t ms_b) {
     screen::Wave wave_a, wave_b;
@@ -105,4 +146,5 @@ int main() {
   testEnergy();
   testColor();
   testInputLimits();
+  testPhaseContinuity();
 }

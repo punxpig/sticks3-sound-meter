@@ -31,7 +31,7 @@ int main() {
   };
 
   for (auto period : {Period::Day, Period::Night}) {
-    for (int db = 30; db <= 120; ++db) {
+    for (int db = 1; db <= 120; ++db) {
       screen::render(panel, {period, {100, true}, db});
       assert(count(0, 55, 134, 101, 0xffff) > 500);
       assert(count(0, 111, 134, 124, 0xc63a) > 10);
@@ -44,6 +44,22 @@ int main() {
       }
     }
   }
+
+  screen::render(panel, {Period::Day, {}, 1});
+  const auto below = panel;
+  screen::render(panel, {Period::Day, {}, 9});
+  assert(panel == below);
+  screen::render(panel, {Period::Day, {}, 10});
+  assert(panel != below);
+  const auto ten = panel;
+  screen::render(panel, {Period::Day, {}, 15});
+  assert(panel != ten);
+  const auto quiet = panel;
+  screen::render(panel, {Period::Day, {}, 28});
+  assert(panel != quiet);
+  const auto soft = panel;
+  screen::render(panel, {Period::Day, {}, 30});
+  assert(panel != soft);
 
   for (int n = -1; n <= 100; ++n) {
     screen::render(panel, {Period::Day, {n, true}, 58});

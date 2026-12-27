@@ -39,7 +39,7 @@ The first number appears after a full second of samples. Press **Button A** to c
 
 At 58 dBA the reminder is green by day and red at night. The battery percentage turns green on external power. At 20% or less it stays red.
 
-These are practice reminders based on the rounded display value. The screen shows 30–120 dB. A reading of 30 can mean the level is below the display floor. The prompts cannot establish hearing safety, noise compliance or how loud it is in another room.
+These are practice reminders based on the rounded display value. The screen shows `<10` below 10 and tops out at 120. At low levels, microphone noise can dominate the estimate. Calibrate before comparing readings. The prompts cannot establish hearing safety, noise compliance or how loud it is in another room.
 
 ## Calibration
 
@@ -52,6 +52,8 @@ Keep the meter and a reference meter close together, with unobstructed microphon
 
 `raw` is the level before noise-floor subtraction. `leq_dba` is the corrected estimate. `fast` is a snapshot of the quicker response that drives the waves. The correction subtracts sound energy, so a small change near the noise floor can move the result considerably. Calibrate each device individually.
 
+Changing the offset with `CAL` or `OFFSET` moves the saved floor by the same amount. If the adjusted floor would be negative, the meter keeps the previous settings. Use `CLEARNOISE` before recalibrating from scratch. The meter rejects a reference reading taken during digital silence or a window with clipped samples.
+
 ## Serial commands
 
 Use 115200 baud and end each command with Enter. Settings survive power loss.
@@ -61,7 +63,7 @@ Use 115200 baud and end each command with Enter. Settings survive power loss.
 | `HELP` | Show commands, mode, microphone, calibration and network status |
 | `MODE AUTO`, `MODE DAY`, `MODE NIGHT` | Select a mode without pressing the button |
 | `CAL 68.5`, `NOISECAL 38.0` | Calibrate against a reference, then estimate the noise floor |
-| `OFFSET 94` | Set the dB offset directly, keeping the current floor |
+| `OFFSET 94` | Set the offset and rescale the stored noise floor |
 | `CLEARNOISE`, `RESETCAL` | Remove the floor, or restore the default offset and remove the floor |
 | `WIFI "Example network" example-pass` | Store a 2.4 GHz network for clock sync |
 | `WIFICLEAR` | Stop Wi-Fi and remove this application's network setting |
@@ -72,7 +74,9 @@ Use 115200 baud and end each command with Enter. Settings survive power loss.
 
 ## Troubleshooting
 
-- **MIC OFF** means the microphone did not start, its gain could not be verified or recording stopped. Restart the board and check `HELP` over USB. Calibration requires a fresh reading.
+- **MIC OFF** means the microphone did not start, its gain could not be verified or recording stopped. The meter retries, waiting up to 30 seconds between attempts. A persistently blocked queue can trigger one automatic restart. Check the hardware if the error persists.
+- **Irregular USB timing.** Check that `seq` increases by one and compare device timestamps in `ms`. A single USB transfer can carry two readings.
+- **A `clip=1` reading** means at least one sample reached the digital limit. Turn the source down or move the meter farther away and wait for a fresh reading.
 - **No serial output** usually calls for checking the data cable and reselecting the USB port after reboot.
 - **Night mode at the wrong time** can indicate a manual override, missing sync or a different timezone. Use `MODE NIGHT` for immediate offline operation.
 

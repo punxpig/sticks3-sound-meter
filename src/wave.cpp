@@ -8,6 +8,8 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 6.28318530717958647692f;
+// 两条波的倍率为 9/10 和 13/10，十圈后同时回到原相位。
+constexpr float kPhasePeriod = 10.0f * kTwoPi;
 
 uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
   return static_cast<uint16_t>(((r & 0xF8) << 8) |
@@ -50,8 +52,13 @@ Wave::Wave() {
 }
 
 float Wave::sinAt(float radians) const {
-  const int index = static_cast<int>(radians * (256.0f / kTwoPi));
-  return sin_lut_[index & 255];
+  const float position = radians * (256.0f / kTwoPi);
+  // 向下取整使负相位也能正确沿同一个周期插值。
+  const int index = static_cast<int>(std::floor(position));
+  const float fraction = position - static_cast<float>(index);
+  const float a = sin_lut_[static_cast<unsigned>(index) & 255u];
+  const float b = sin_lut_[(static_cast<unsigned>(index) + 1u) & 255u];
+  return a + (b - a) * fraction;
 }
 
 void Wave::draw(uint16_t* pixels, Tone tone, float energy, uint32_t elapsed_ms) {
@@ -75,8 +82,8 @@ void Wave::draw(uint16_t* pixels, Tone tone, float energy, uint32_t elapsed_ms) 
   smooth_energy_ += (clamped_energy - smooth_energy_) * energy_ease;
 
   phase_ += dt * (2.2f + smooth_energy_ * 2.8f);
-  if (phase_ > kTwoPi * 16.0f) {
-    phase_ -= kTwoPi * 16.0f;
+  if (phase_ >= kPhasePeriod) {
+    phase_ -= kPhasePeriod;
   }
 
   paint(pixels, 7.0f + smooth_energy_ * 16.0f);

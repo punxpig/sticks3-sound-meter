@@ -64,6 +64,22 @@ void drawBattery(Panel& panel, battery::Status status) {
   } while (level);
 }
 
+// 低于两位显示范围时，用圆头折线标记下限。
+void drawLessThan(Panel& panel, int left, int center_y) {
+  constexpr float dx = 17.0f;
+  constexpr float dy = 10.0f;
+  for (int y = -14; y <= 14; ++y) {
+    for (int x = -4; x <= 21; ++x) {
+      const float t = std::clamp((dx * x + dy * std::abs(y)) / (dx * dx + dy * dy),
+                                 0.0f, 1.0f);
+      const float u = x - t * dx;
+      const float v = std::abs(y) - t * dy;
+      const float cover = std::clamp(4.0f - std::sqrt(u * u + v * v), 0.0f, 1.0f);
+      panel[(center_y + y) * kWidth + left + x] = shade(kWhite, std::lround(15 * cover));
+    }
+  }
+}
+
 void drawNumber(Panel& panel, int db) {
   constexpr int y = 78;
   if (db <= 0) {
@@ -72,14 +88,20 @@ void drawNumber(Panel& panel, int db) {
     return;
   }
 
-  db = std::clamp(db, 30, 120);
+  const bool under = db < 10;
+  db = std::clamp(db, 10, 120);
   const int first = db < 100 ? 10 : 100;
   const int gap = db < 100 ? 4 : 2;
   int width = 0;
   for (int place = first; place; place /= 10) {
     width += large[db / place % 10].width + (place > 1 ? gap : 0);
   }
-  int x = kCenter - width / 2;
+  const int prefix = under ? 30 : 0;
+  int x = kCenter - (width + prefix) / 2;
+  if (under) {
+    drawLessThan(panel, x + 4, y);
+    x += prefix;
+  }
   for (int place = first; place; place /= 10) {
     const auto& digit = large[db / place % 10];
     draw(panel, digit, x, y, kWhite);

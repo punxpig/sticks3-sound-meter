@@ -58,6 +58,133 @@ void testFrequencyResponse() {
   assert(quiet_level.wave_energy < level.wave_energy);
 }
 
+void testLowFrequencyAndDc() {
+  struct Reference {
+    double frequency;
+    double weight;
+  };
+  // A 计权标称曲线中的低频与中高频检查点。
+  const Reference points[] = {{20.0, -50.4}, {31.5, -39.5},
+                             {63.0, -26.2}, {100.0, -19.1},
+                             {250.0, -8.6}, {1000.0, 0.0},
+                             {4000.0, 1.0}, {8000.0, -1.1}};
+  constexpr double amplitude = 9000.0;
+  const double expected_dbfs =
+      20.0 * std::log10(amplitude / std::sqrt(2.0) / 32768.0);
+  for (const auto& point : points) {
+    auto samples = sineWave(point.frequency, amplitude, 47 * 1024 * 3);
+    meter::SoundLevelAnalyzer zero_dc;
+    const auto unbiased = feed(zero_dc, samples);
+    for (auto& sample : samples) {
+      sample += 10000;
+    }
+    meter::SoundLevelAnalyzer with_dc;
+    const auto biased = feed(with_dc, samples);
+    assert(unbiased.ready && biased.ready);
+    assert(std::abs(unbiased.dbfs_a - biased.dbfs_a) < 0.02);
+    const float gain = biased.dbfs_a - expected_dbfs;
+    const float tolerance = point.frequency >= 4000.0 ? 0.8f : 0.25f;
+    assert(std::abs(gain - point.weight) < tolerance);
+  }
+
+  // 第一帧与复位后的第一个读数均不可被恒定直流抬高。
+  meter::SoundLevelAnalyzer analyzer;
+  for (const int16_t bias : {int16_t{10000}, int16_t{-31000}, int16_t{32767}}) {
+    const std::vector<int16_t> dc(47 * 1024, bias);
+    analyzer.reset();
+    const auto first = analyzer.process(dc.data(), 1);
+    assert(!first.ready && first.fast_dba == 0.0f);
+    const auto rest = analyzer.process(dc.data() + 1, dc.size() - 1);
+    assert(rest.ready && rest.dbfs_a == meter::kSilenceDbfs);
+    assert(rest.fast_dba == 0.0f && rest.display_db == 1);
+  }
+
+  // 相同连续采样流分块大小不同，整窗累计能量仍一致。
+  auto samples = sineWave(31.5, 9000.0);
+  for (auto& sample : samples) {
+    sample += 10000;
+  }
+  meter::SoundLevelAnalyzer regular;
+  meter::SoundLevelAnalyzer odd;
+  const auto whole_window = regular.process(samples.data(), samples.size());
+  const auto irregular_window = feed(odd, samples, 137);
+  assert(whole_window.ready && irregular_window.ready);
+  assert(std::abs(whole_window.dbfs_a - irregular_window.dbfs_a) < 0.02);
+}
+
+void testQuietWave() {
+  int previous_display = 0;
+  float previous_energy = 0.08f;
+  float previous_fast = 0.0f;
+  for (const float target : {15.0f, 28.0f, 31.0f, 35.0f}) {
+    const double amplitude =
+        std::pow(10.0, (target - 94.0) / 20.0) * std::sqrt(2.0) * 32768.0;
+    const auto samples = sineWave(1000.0, amplitude, 47 * 1024 * 2);
+    meter::SoundLevelAnalyzer analyzer;
+    const auto level = feed(analyzer, samples);
+    assert(level.ready);
+    assert(std::abs(level.leq_dba - target) < 1.0f);
+    assert(level.display_db > previous_display);
+    assert(level.fast_dba > previous_fast);
+    assert(level.wave_energy > previous_energy + 0.02f);
+    previous_display = level.display_db;
+    previous_fast = level.fast_dba;
+    previous_energy = level.wave_energy;
+  }
+  assert(meter::waveEnergyForDba(0.0f) == 0.08f);
+  assert(meter::waveEnergyForDba(std::numeric_limits<float>::quiet_NaN()) == 0.08f);
+  assert(meter::waveEnergyForDba(92.0f) == 1.0f);
+  for (int db = 11; db <= 92; ++db) {
+    assert(meter::waveEnergyForDba(db) > meter::waveEnergyForDba(db - 1));
+  }
+}
+
+void testClippedWindow() {
+  constexpr std::size_t frame = 1024;
+  constexpr std::size_t window = 47 * frame;
+  const std::vector<int16_t> clean(window, 0);
+  std::vector<int16_t> mixed(2 * window + frame, 0);
+  meter::SoundLevelAnalyzer analyzer;
+  for (const int value : {INT16_MIN + 16, INT16_MAX - 16, INT16_MIN + 17, INT16_MAX - 17}) {
+    mixed[frame] = static_cast<int16_t>(value);
+    analyzer.reset();
+    const auto report = analyzer.process(mixed.data(), window);
+    assert(report.ready);
+    assert(report.clipped == (value == INT16_MIN + 16 || value == INT16_MAX - 16));
+  }
+  analyzer.reset();
+  mixed[frame] = INT16_MIN;
+  auto level = analyzer.process(mixed.data(), window);
+  assert(level.ready && level.clipped);
+  level = analyzer.process(clean.data(), window);
+  assert(level.ready && !level.clipped);
+
+  analyzer.reset();
+  level = analyzer.process(mixed.data(), 2 * window);
+  assert(level.ready && !level.clipped);
+
+  // 多窗调用结尾的未完成窗不能覆盖最后一个已完成窗的状态。
+  mixed[2 * window] = INT16_MAX;
+  analyzer.reset();
+  level = analyzer.process(mixed.data(), 2 * window + frame);
+  assert(level.ready && !level.clipped);
+  assert(analyzer.process(clean.data(), window - frame).clipped);
+  mixed[2 * window] = 0;
+
+  mixed[window + 99] = INT16_MAX;
+  analyzer.reset();
+  level = analyzer.process(mixed.data(), 2 * window + frame);
+  assert(level.ready && level.clipped);
+  assert(!analyzer.process(nullptr, 0).clipped);
+
+  analyzer.reset();
+  level = analyzer.process(mixed.data() + frame, 1);
+  assert(!level.ready && !level.clipped);
+  assert(analyzer.process(clean.data(), window - 1).clipped);
+  analyzer.reset();
+  assert(!analyzer.process(clean.data(), window).clipped);
+}
+
 void testFrameWindows() {
   constexpr std::size_t kFrame = 1024;
   constexpr std::size_t kWindow = 47 * kFrame;
@@ -107,7 +234,7 @@ void testFastResponse() {
   const std::vector<int16_t> silence(1024, 0);
   const auto idle = analyzer.process(silence.data(), silence.size());
   assert(!idle.ready);
-  assert(idle.fast_dba == 30.0f && idle.wave_energy == 0.08f);
+  assert(idle.fast_dba == 0.0f && idle.wave_energy == 0.08f);
 
   const auto attack = analyzer.process(frame.data(), frame.size());
   assert(!attack.ready);
@@ -128,10 +255,10 @@ void testFastResponse() {
   for (int i = 0; i < 100; ++i) {
     release = analyzer.process(silence.data(), silence.size());
   }
-  assert(std::abs(release.fast_dba - 30.0f) < 0.001f);
+  assert(std::abs(release.fast_dba) < 0.001f);
   assert(release.wave_energy == 0.08f);
   analyzer.reset();
-  assert(analyzer.process(nullptr, 0).fast_dba == 30.0f);
+  assert(analyzer.process(nullptr, 0).fast_dba == 0.0f);
 }
 
 void testCalibration() {
@@ -161,13 +288,6 @@ void testCalibration() {
   assert(meter::subtractNoiseFloorDba(45.0f, floor) == 0.0f);
   assert(meter::subtractNoiseFloorDba(45.0f, -1.0f) == 45.0f);
 
-  const float offset = meter::calibrationOffsetForReferenceDba(-28.0f, 70.0f, -1.0f);
-  assert(std::abs(offset - 98.0f) < 0.01f);
-  const float corrected_offset =
-      meter::calibrationOffsetForReferenceDba(-28.0f, 70.0f, floor);
-  const float raw = -28.0f + corrected_offset;
-  assert(std::abs(meter::subtractNoiseFloorDba(raw, floor) - 70.0f) < 0.05f);
-
   analyzer.setNoiseFloorDba(80.0f);
   analyzer.reset();
   assert(analyzer.hasNoiseFloor());
@@ -188,8 +308,8 @@ void testDisplayLimits() {
   analyzer.setNoiseFloorDba(40.0f);
   const auto reading = feed(analyzer, silence);
   assert(reading.ready);
-  assert(reading.dbfs_a == -90.0f);
-  assert(reading.display_db == 30);
+  assert(reading.dbfs_a == meter::kSilenceDbfs);
+  assert(reading.display_db == 1);
   assert(reading.wave_energy == 0.08f);
 
   analyzer.reset();
@@ -197,10 +317,16 @@ void testDisplayLimits() {
   const std::vector<int16_t> dc(kSamplesPerSecond, 10000);
   const auto constant = feed(analyzer, dc);
   assert(constant.ready);
-  assert(constant.dbfs_a == -90.0f);
-  assert(constant.display_db == 30);
+  assert(constant.dbfs_a == meter::kSilenceDbfs);
+  assert(constant.display_db == 1);
 
   analyzer.setCalibrationOffsetDb(std::numeric_limits<float>::max());
+  analyzer.reset();
+  const auto digital_silence = feed(analyzer, silence);
+  assert(digital_silence.ready);
+  assert(digital_silence.raw_leq_dba == 0.0f);
+  assert(digital_silence.display_db == 1);
+  assert(digital_silence.fast_dba == 0.0f);
   const auto saturated = feed(analyzer, sineWave(1000.0, 9000.0));
   assert(saturated.ready);
   assert(saturated.display_db == 120);
@@ -211,6 +337,9 @@ void testDisplayLimits() {
 
 int main() {
   testFrequencyResponse();
+  testLowFrequencyAndDc();
+  testQuietWave();
+  testClippedWindow();
   testFrameWindows();
   testFastResponse();
   testCalibration();
